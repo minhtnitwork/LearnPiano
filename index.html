@@ -973,7 +973,7 @@ function openItem(id,stepKey){
     let o='<option value="-1">Cả bài</option>';for(let k=0;k<nSec;k++)o+=`<option value="${k}">Đoạn ${k+1} (ô ${k*4+1}–${Math.min(bars,k*4+4)})</option>`;
     $('#secSel').innerHTML=o;$('#secSel').value='-1';
   }
-  fillSpeed(it,(store('lp_speed')||{})[it.id]??((song||!it.play)?0.75:1));
+  fillSpeed(it,(store('lp_speed')||{})[it.id]??1);   /* mặc định 100%; bài nào đã chỉnh thì giữ tốc độ đã chỉnh */
   go('lesson');
   KBL=buildKb($('#kbL'),lo,hi);
   renderStaff();
