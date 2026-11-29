@@ -557,7 +557,7 @@ function loop(){
        Tiếng gõ phím thật (âm lượng vọt lên) luôn bắt đầu lại từ đầu, kể cả khi đang phân tích dở. */
     if(AU.rms>AU.gate*3){
       if(AU.lastOnset===now&&(!EV.on||AU.rms>2.5*EV.r0))evStart(now);
-      else if(!EV.on&&rose)evStart(now);
+      else if(!EV.on&&rose&&now-(AU.lastPress||-1e9)>=400)evStart(now);   /* họa âm cao hiện dần ~0,25s sau lúc bấm: không phải lần bấm mới */
     }
     if(EV.on)evFrame(now);
   }
@@ -586,6 +586,7 @@ function onPress(t0){
   if(AU.rms<AU.gate*2)return;   /* quá nhỏ: chỉ là đuôi tắt dần / tiếng ồn, không phải lần bấm mới */
   /* "yếu" = nhỏ hơn hẳn các lần bấm gần đây → có thể chỉ là tiếng ồn: được phép nhận nốt đúng, nhưng không báo nhầm */
   const prevMax=AU.evMax||0;AU.evMax=Math.max(prevMax*0.7,AU.rms);EV.weak=AU.rms<0.2*prevMax;
+  {const d=dominant(36,96);if(d>=0&&fresh(d))AU.lastPress=t0;}   /* lần bấm nghe ra nốt mới: 0,4s sau đó bỏ qua họa âm hiện dần (cửa sổ phân tích đang đầy) */
   if(state.screen==='train'){trainPress(t0);return;}
   const D=tplDetect(featVec(AU.fdb,EV.pre));   /* null = chưa dạy app → dùng cách nghe chung */
   const has=m=>D&&TPL[m]!=null;                 /* phím này đã có mẫu chưa */
