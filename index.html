@@ -302,6 +302,31 @@ main{max-width:1060px;margin:0 auto;padding:16px}
     <div style="text-align:right;margin-top:12px"><button class="btn" onclick="$('#profModal').hidden=true">Đóng</button></div>
   </div>
 </div>
+<div class="modal" id="impModal" hidden onclick="if(event.target===this)this.hidden=true">
+  <div class="mbox" style="text-align:left;max-width:440px">
+    <h3 style="margin-top:0">📥 Nhập bài hát từ file MIDI</h3>
+    <p id="impInfo" style="margin:0 0 10px;color:var(--muted);font-size:14px"></p>
+    <label style="display:block;font-size:14px;font-weight:700;margin-bottom:4px">Tên bài</label>
+    <input id="impTitle" maxlength="60" style="width:100%;box-sizing:border-box;font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:10px">
+    <label style="display:block;font-size:14px;font-weight:700;margin-bottom:4px">Độ khó</label>
+    <select id="impMode" style="width:100%;font:inherit;padding:8px;border-radius:10px;margin-bottom:10px">
+      <option value="easy">Dễ — 1 nốt mỗi tay</option>
+      <option value="mid">Vừa — tối đa 2 nốt mỗi tay</option>
+      <option value="full">Đầy đủ — giữ hợp âm</option>
+    </select>
+    <label style="display:block;font-size:14px;font-weight:700;margin-bottom:4px">Chia tay</label>
+    <select id="impHands" style="width:100%;font:inherit;padding:8px;border-radius:10px;margin-bottom:6px">
+      <option value="auto">Tự động theo file</option>
+      <option value="split">Chia theo Đô giữa</option>
+      <option value="rh">Chỉ tay phải (giai điệu)</option>
+    </select>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+      <button class="btn" onclick="$('#impModal').hidden=true">Huỷ</button>
+      <button class="btn primary" onclick="doImport()">Nhập bài</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="impFile" accept=".mid,.midi,audio/midi,audio/x-midi" hidden onchange="pickMidi(this)">
 <div id="toast"></div>
 
 <script src="content.js"></script>
@@ -397,6 +422,114 @@ if(window.EXTRA_SONGS)SONGS.push(...window.EXTRA_SONGS);
 SONGS.forEach(s=>s.kind='song');
 const LESSONS = CHAPTERS.flatMap(c=>c.lessons); LESSONS.forEach(l=>l.kind='lesson');
 const ALL = [...LESSONS,...SONGS];
+/* ================= NHẬP BÀI TỪ FILE MIDI =================
+   Đọc file .mid (chuẩn SMF 0/1) ngay trên máy, đổi thành bài hát có đủ 5 bước học. */
+function midiParse(buf){
+  const d=new DataView(buf);let p=0;
+  const str=n=>{let s='';for(let i=0;i<n;i++)s+=String.fromCharCode(d.getUint8(p+i));p+=n;return s;};
+  const u32=()=>{const v=d.getUint32(p);p+=4;return v;},u16=()=>{const v=d.getUint16(p);p+=2;return v;};
+  if(d.byteLength<14||str(4)!=='MThd')throw new Error('Đây không phải file MIDI (.mid).');
+  const hl=u32(),fmt=u16(),ntr=u16(),div=u16();p=8+hl;
+  if(div&0x8000)throw new Error('File MIDI kiểu SMPTE chưa được hỗ trợ.');
+  const tracks=[],tempos=[],sigs=[];let title='';
+  for(let k=0;k<ntr&&p+8<=d.byteLength;k++){
+    const id=str(4),len=u32(),end=Math.min(d.byteLength,p+len);if(id!=='MTrk'){p=end;continue;}
+    let t=0,run=0,name='';const on={},notes=[];
+    const vlq=()=>{let v=0,b,n=0;do{b=d.getUint8(p++);v=v*128+(b&0x7f);}while((b&0x80)&&++n<4);return v;};
+    while(p<end){
+      t+=vlq();if(p>=end)break;let st=d.getUint8(p);
+      if(st&0x80)p++;else if(run)st=run;else{p++;continue;}
+      if(st===0xFF){const ty=d.getUint8(p++),l=vlq(),s=p;
+        if(ty===0x51&&l>=3)tempos.push([t,(d.getUint8(s)<<16)|(d.getUint8(s+1)<<8)|d.getUint8(s+2)]);
+        else if(ty===0x58&&l>=2)sigs.push([t,d.getUint8(s),1<<d.getUint8(s+1)]);
+        else if(ty===0x03&&!name){const b=new Uint8Array(buf,s,Math.min(l,80));try{name=new TextDecoder('utf-8').decode(b).trim();}catch(e){}}
+        p=s+l;if(ty===0x2F)break;continue;}
+      if(st===0xF0||st===0xF7){p+=vlq();continue;}
+      run=st;const ty=st&0xF0,ch=st&15;
+      const a=d.getUint8(p++),b=(ty===0xC0||ty===0xD0)?0:d.getUint8(p++);
+      if(ch===9)continue;                     /* kênh 10 = trống: bỏ */
+      if(ty===0x90&&b>0)(on[a]=on[a]||[]).push(t);
+      else if(ty===0x80||ty===0x90){const q=on[a];if(q&&q.length)notes.push({t0:q.shift(),t1:t,m:a,ch});}
+    }
+    Object.keys(on).forEach(a=>on[a].forEach(t0=>notes.push({t0,t1:t,m:+a,ch:0})));   /* nốt quên tắt */
+    p=end;
+    if(notes.length)tracks.push({name,notes});else if(name&&!title)title=name;
+  }
+  if(!tracks.length)throw new Error('File không có nốt nhạc nào (hoặc chỉ có trống).');
+  return {fmt,div,tracks,tempos,sigs,title};
+}
+function midiToSong(M,opt){
+  const tq=M.div,tempo=M.tempos.length?M.tempos[0][1]:500000,bpm=Math.max(30,Math.min(220,Math.round(60e6/tempo)));
+  const sig=M.sigs.find(s=>s[0]===0)||M.sigs[0]||[0,4,4];let beats=sig[1]*4/sig[2];if(!(beats>=1&&beats<=8)||beats%1)beats=4;
+  const g=opt.mode==='easy'?0.5:0.25,qz=x=>Math.round(x/tq/g)*g;
+  /* gán tay */
+  let all=[];const tr=M.tracks.filter(x=>x.notes.length>=3);
+  const mean=x=>x.notes.reduce((s,n)=>s+n.m,0)/x.notes.length;
+  const useTracks=opt.hands==='auto'&&tr.length>=2;
+  if(useTracks){const top=[...tr].sort((a,b)=>b.notes.length-a.notes.length).slice(0,2).sort((a,b)=>mean(b)-mean(a));
+    tr.forEach(x=>{const h=x===top[0]?'R':x===top[1]?'L':(Math.abs(mean(x)-mean(top[0]))<Math.abs(mean(x)-mean(top[1]))?'R':'L');x.notes.forEach(n=>all.push({...n,h}));});}
+  else M.tracks.forEach(x=>x.notes.forEach(n=>all.push({...n,h:opt.hands==='rh'?'R':n.m>=60?'R':'L'})));
+  /* lượng tử hoá theo phách, đưa nốt vào tầm đàn CT-S200 (Đô2–Đô7) */
+  let ev=all.map(n=>{let m=n.m;while(m<36)m+=12;while(m>96)m-=12;const t=qz(n.t0);return {t,d:Math.max(g,qz(n.t1)-t),m,hand:n.h};});
+  if(opt.hands==='rh'){/* chỉ giữ giai điệu: nốt cao nhất ở mỗi thời điểm, đưa vào tầm tay phải */
+    ev=ev.filter(e=>!ev.some(o=>o.t===e.t&&o.m>e.m));ev.forEach(e=>{while(e.m<55)e.m+=12;while(e.m>88)e.m-=12;});}
+  const maxN=opt.mode==='easy'?1:opt.mode==='mid'?2:3;
+  const out=[];['R','L'].forEach(h=>{
+    const byT=new Map();ev.filter(e=>e.hand===h).forEach(e=>{if(!byT.has(e.t))byT.set(e.t,[]);byT.get(e.t).push(e);});
+    const ts=[...byT.keys()].sort((a,b)=>a-b);
+    ts.forEach((t,i)=>{let g2=byT.get(t);const seen=new Set();g2=g2.filter(e=>!seen.has(e.m)&&seen.add(e.m));
+      g2.sort((a,b)=>h==='R'?b.m-a.m:a.m-b.m);g2=g2.slice(0,maxN);   /* tay phải giữ nốt cao, tay trái giữ nốt trầm */
+      const nx=ts[i+1];g2.forEach(e=>{if(nx!=null&&opt.mode==='easy')e.d=Math.min(e.d,nx-t);e.d=Math.max(e.d,g);e.f=null;out.push(e);});});
+  });
+  if(!out.length)throw new Error('Không lấy được nốt nào từ file.');
+  /* bỏ khoảng lặng đầu bài theo nguyên ô nhịp */
+  const t0=Math.min(...out.map(e=>e.t)),sh=Math.floor(t0/beats+1e-6)*beats;out.forEach(e=>e.t=+(e.t-sh).toFixed(4));
+  out.sort((a,b)=>a.t-b.t||a.m-b.m);
+  let gap=4;const ons=[...new Set(out.map(e=>e.t))].sort((a,b)=>a-b);for(let i=1;i<ons.length;i++)gap=Math.min(gap,ons[i]-ons[i-1]);
+  return {events:out,bpm,beats,pxb:Math.max(56,Math.min(130,Math.round(30/Math.max(gap,0.25)))),nR:out.filter(e=>e.hand==='R').length,nL:out.filter(e=>e.hand==='L').length};
+}
+/* lưu gọn: [t,d,m,tay] */
+const IMP_KEY='lp_imports';
+function impLoad(){return (store(IMP_KEY)||[]).filter(x=>x&&x.id&&Array.isArray(x.e));}
+function impToItem(x){return {id:x.id,kind:'song',imported:true,title:x.title,sub:x.sub,bpm:x.bpm,beats:x.beats,pickup:0,pxb:x.pxb,tip:'Bài bạn nhập từ file MIDI.',
+  events:x.e.map(a=>({t:a[0],d:a[1],m:a[2],hand:a[3]?'L':'R',f:null}))};}
+function impRegister(it){SONGS.push(it);ALL.push(it);}
+impLoad().forEach(x=>impRegister(impToItem(x)));
+let IMP=null;
+function startImport(){const f=$('#impFile');f.value='';f.click();}
+async function pickMidi(inp){
+  const file=inp.files&&inp.files[0];if(!file)return;
+  try{const M=midiParse(await file.arrayBuffer());
+    IMP={M,name:file.name};
+    const nn=M.tracks.reduce((s,x)=>s+x.notes.length,0);
+    $('#impTitle').value=(M.title||file.name.replace(/\.(mid|midi)$/i,'').replace(/[_-]+/g,' ')).slice(0,60);
+    $('#impInfo').textContent=`${file.name} · ${nn} nốt · ${M.tracks.length} bè${M.tempos.length?' · '+Math.round(60e6/M.tempos[0][1])+' BPM':''}`;
+    $('#impMode').value=nn>400?'easy':'mid';$('#impHands').value='auto';
+    $('#impModal').hidden=false;
+  }catch(e){toast('Không đọc được file: '+(e.message||e));}
+}
+function doImport(){
+  if(!IMP)return;
+  try{const r=midiToSong(IMP.M,{mode:$('#impMode').value,hands:$('#impHands').value});
+    const title=($('#impTitle').value.trim()||'Bài nhập').slice(0,60);
+    const lab={easy:'Dễ',mid:'Vừa',full:'Đầy đủ'}[$('#impMode').value];
+    const x={id:'imp_'+Date.now().toString(36),title,sub:`Bài của tôi · ${lab} · ${r.nR+r.nL} nốt`,bpm:r.bpm,beats:r.beats,pxb:r.pxb,
+      e:r.events.map(e=>[e.t,+e.d.toFixed(4),e.m,e.hand==='L'?1:0])};
+    const list=impLoad();list.push(x);store(IMP_KEY,list);
+    if(!(store(IMP_KEY)||[]).some(y=>y.id===x.id))throw new Error('Bộ nhớ trình duyệt đã đầy — hãy xoá bớt bài đã nhập.');
+    impRegister(impToItem(x));$('#impModal').hidden=true;IMP=null;renderHome();
+    toast(`Đã thêm "${title}" vào mục Bài của tôi`);
+    setTimeout(()=>{const el=document.getElementById('card_'+x.id);if(el)el.scrollIntoView({behavior:'smooth',block:'center'});},100);
+  }catch(e){toast('Lỗi: '+(e.message||e));}
+}
+function delImport(ev,id){
+  ev.stopPropagation();const b=ev.currentTarget;
+  if(!b.dataset.sure){b.dataset.sure='1';b.textContent='Xoá?';setTimeout(()=>{b.dataset.sure='';b.textContent='🗑';},2500);return;}
+  store(IMP_KEY,impLoad().filter(x=>x.id!==id));
+  [SONGS,ALL].forEach(a=>{const i=a.findIndex(x=>x.id===id);if(i>=0)a.splice(i,1);});
+  renderHome();toast('Đã xoá bài');
+}
+
 const STEPS=[
  {k:'listen',icon:'🎧',label:'Nghe mẫu',tip:'Nghe cả bài một lần, nhìn nốt chạy trên khuông nhạc.'},
  {k:'rh',icon:'✋',label:'Tay phải',tip:'Tập tay phải. App chờ bạn bấm đúng từng nốt — không cần vội.'},
@@ -416,6 +549,7 @@ function viName(m){const l=LET[m%12];return VI[l[0]]+(l.length>1?'♯':'');}
 function freq(m){return 440*Math.pow(2,(m-69)/12);}
 function diat(m){return (Math.floor(m/12)-1)*7+'CDEFGAB'.indexOf(LET[m%12][0]);}
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2800);}
+function esc(t){return String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function store(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v));}catch(e){return null;}}
 /* ===== Người học (profile): mỗi người một bộ tiến độ ===== */
 const PICONS=['🙂','🐱','🐶','🦊','🐼','🐸','🦄','🐯','🐰','🐻'];
@@ -437,6 +571,7 @@ function parsePart(str,hand){
   return ev;
 }
 function itemEvents(it){
+  if(it.events)return it.events.map(e=>({...e}));
   if(it.seq)return it.seq.trim().split(/\s+/).flatMap((tok,i)=>tok.split('+').map(p=>{const [n,f]=p.split(':');const m=parseNote(n);return {t:i,d:1,m,f:f?+f:null,hand:m<60?'L':'R'};}));
   return [...parsePart(it.rh,'R'),...parsePart(it.lh,'L')].sort((a,b)=>a.t-b.t||a.m-b.m);
 }
@@ -698,10 +833,12 @@ function renderHome(){
     html+='</div>';
   });
   html+=`<div class="chapter">🎵 Bài hát · học theo 5 bước</div><div class="grid">`;
-  SONGS.forEach(s=>{
-    html+=`<div class="card song" onclick="openItem('${s.id}')"><h3>${s.title}</h3><p>${s.sub}</p><div class="path">${STEPS.map(st=>`<span class="${p[s.id+':'+st.k]?'ok':''}" title="${st.label}">${st.icon}</span>`).join('')}</div><div class="stars">${starsHtml(p[s.id+':play']||0)}</div></div>`;
-  });
+  const songCard=s=>`<div class="card song" id="card_${s.id}" onclick="openItem('${s.id}')">${s.imported?`<button class="btn ghost" style="float:right;padding:2px 8px;font-size:13px" onclick="delImport(event,'${s.id}')">🗑</button>`:''}<h3>${esc(s.title)}</h3><p>${s.sub}</p><div class="path">${STEPS.map(st=>`<span class="${p[s.id+':'+st.k]?'ok':''}" title="${st.label}">${st.icon}</span>`).join('')}</div><div class="stars">${starsHtml(p[s.id+':play']||0)}</div></div>`;
+  SONGS.filter(s=>!s.imported).forEach(s=>{html+=songCard(s);});
   html+='</div>';
+  html+=`<div class="chapter">📥 Bài của tôi · nhập từ file MIDI</div><div class="grid">`;
+  SONGS.filter(s=>s.imported).forEach(s=>{html+=songCard(s);});
+  html+=`<div class="card song" onclick="startImport()" style="border-style:dashed;text-align:center"><h3>＋ Nhập file MIDI</h3><p>Chọn file .mid trong ứng dụng Tệp. App tự chia tay phải/trái và tạo đủ 5 bước học.</p></div></div>`;
   $('#chapters').innerHTML=html;
   updateWho();
 }
