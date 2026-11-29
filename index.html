@@ -213,6 +213,10 @@ main{max-width:1060px;margin:0 auto;padding:16px}
         <option value="R">Chỉ tay phải (máy đánh tay trái)</option>
         <option value="L">Chỉ tay trái (máy đánh tay phải)</option>
       </select>
+      <select id="practSel" title="Cách tập">
+        <option value="play">⏱ Theo nhịp + nhạc đệm</option>
+        <option value="wait">⏸ Chờ từng nốt</option>
+      </select>
       <label class="small" id="backLbl"><input type="checkbox" id="backing" checked> 🥁 Nhạc nền</label>
       <label class="small" id="metroLbl"><input type="checkbox" id="metro" checked> Tích tắc</label>
       <label class="small"><input type="checkbox" id="showNames" checked> Tên nốt</label>
@@ -532,9 +536,9 @@ function delImport(ev,id){
 
 const STEPS=[
  {k:'listen',icon:'🎧',label:'Nghe mẫu',tip:'Nghe cả bài một lần, nhìn nốt chạy trên khuông nhạc.'},
- {k:'rh',icon:'✋',label:'Tay phải',tip:'Tập tay phải. App chờ bạn bấm đúng từng nốt — không cần vội.'},
- {k:'lh',icon:'🤚',label:'Tay trái',tip:'Tập tay trái. App chờ bạn bấm đúng từng nốt.'},
- {k:'both',icon:'🙌',label:'Hai tay',tip:'Ghép hai tay, vẫn chế độ chờ. Có thể chọn từng đoạn để tập riêng.'},
+ {k:'rh',icon:'✋',label:'Tay phải',tip:'Tập tay phải theo nhịp cùng nhạc đệm — máy tự đánh tay trái. Muốn tập chậm từng nốt thì chọn "Chờ từng nốt".',waitTip:'Tập tay phải. App chờ bạn bấm đúng từng nốt — không cần vội.'},
+ {k:'lh',icon:'🤚',label:'Tay trái',tip:'Tập tay trái theo nhịp cùng nhạc đệm — máy tự đánh tay phải. Muốn tập chậm từng nốt thì chọn "Chờ từng nốt".',waitTip:'Tập tay trái. App chờ bạn bấm đúng từng nốt.'},
+ {k:'both',icon:'🙌',label:'Hai tay',tip:'Ghép hai tay theo nhịp cùng nhạc đệm. Có thể chọn từng đoạn để tập riêng.',waitTip:'Ghép hai tay, chế độ chờ: app đợi bạn bấm đúng. Có thể chọn từng đoạn để tập riêng.'},
  {k:'play',icon:'🎵',label:'Cả bài',tip:'Chơi theo nhịp cùng nhạc đệm. Bắt đầu ở 50–75%. <b>Nên đeo tai nghe</b> để micro chỉ nghe tiếng đàn của bạn.'},
 ];
 
@@ -807,7 +811,7 @@ function dominant(lo=36,hi=90){let best=-1,bs=0;for(let m=lo;m<=hi;m++){const s=
 
 /* ================= TRẠNG THÁI ================= */
 const state={screen:'home'};
-const S={item:null,events:[],els:[],stepKey:'main',mode:'wait',hands:['R'],userHands:['R'],section:-1,total:0,
+const S={practice:{rh:'play',lh:'play',both:'wait'},item:null,events:[],els:[],stepKey:'main',mode:'wait',hands:['R'],userHands:['R'],section:-1,total:0,
   steps:[],idx:0,mistakes:0,stepStart:0,hits:{},prev:new Set(),active:false,tl:null};
 let KBL={},KBF={};
 
@@ -937,19 +941,21 @@ function openItem(id,stepKey){
 }
 function selectStep(k){
   const it=S.item,st=STEPS.find(x=>x.k===k);S.stepKey=k;
-  S.mode=k==='listen'?'listen':k==='play'?'play':'wait';
   S.hands=k==='rh'?['R']:k==='lh'?['L']:['R','L'];
-  const hv=$('#handSel').value;S.userHands=hv==='both'?['R','L']:[hv];
+  const prac=['rh','lh','both'].includes(k)?S.practice[k]:null;   /* bước tập tay: theo nhịp hoặc chờ từng nốt */
+  S.mode=k==='listen'?'listen':k==='play'?'play':prac;
+  if(prac)$('#practSel').value=prac;
+  const hv=$('#handSel').value;S.userHands=k==='play'?(hv==='both'?['R','L']:[hv]):S.hands.slice();
   const p=prog();
   $('#stepBar').innerHTML=STEPS.map((x,i)=>`<button class="${x.k===k?'sel':''}" onclick="selectStep('${x.k}')">${i+1}. ${x.icon} ${x.label}${p[it.id+':'+x.k]?'<span class="ck">✓</span>':''}</button>`).join('');
-  $('#lTip').innerHTML='💡 '+st.tip+(it.tip?' '+it.tip:'');
+  $('#lTip').innerHTML='💡 '+(S.mode==='wait'&&st.waitTip?st.waitTip:st.tip)+(it.tip?' '+it.tip:'');
   restart();
 }
 function restart(){
   stopTimeline();$('#result').hidden=true;
   const m=S.mode,song=S.item.kind==='song';
   $('#playBtn').hidden=m==='wait';$('#demoBtn').hidden=m!=='wait';$('#restartBtn').hidden=m!=='wait';
-  $('#handSel').hidden=!(song&&m==='play');$('#metroLbl').hidden=m!=='play';$('#backLbl').hidden=m==='wait'||!S.item.chords;
+  $('#handSel').hidden=!(song&&S.stepKey==='play');$('#practSel').hidden=!(song&&['rh','lh','both'].includes(S.stepKey));$('#metroLbl').hidden=m!=='play';$('#backLbl').hidden=m==='wait'||!S.item.chords;
   $('#playBtn').textContent=m==='listen'?'▶ Phát bài':'▶ Bắt đầu';
   resetMarks();
   if(m==='wait'){buildSteps();S.mistakes=0;S.active=true;setWaitStep(0);}
@@ -1276,6 +1282,7 @@ $('#micBtn').onclick=()=>AU.on?micOff():micOn();
 $('#sens').onchange=e=>{Object.assign(AU,SENS[e.target.value]);store('lp_sens',e.target.value);};
 $('#showNames').onchange=e=>$('#staff').classList.toggle('nonames',!e.target.checked);
 $('#secSel').onchange=e=>{S.section=+e.target.value;restart();};
+$('#practSel').onchange=e=>{if(['rh','lh','both'].includes(S.stepKey)){S.practice[S.stepKey]=e.target.value;selectStep(S.stepKey);}};
 $('#handSel').onchange=e=>{const v=e.target.value;S.userHands=v==='both'?['R','L']:[v];restart();};
 /* Đàn Casio CT-S200 lên dây chuẩn: không hiệu chỉnh, không bỏ qua quãng tám. Xoá dữ liệu hiệu chỉnh cũ nếu còn. */
 try{localStorage.removeItem('lp_cal');localStorage.removeItem('lp_oct');}catch(e){}
