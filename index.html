@@ -203,11 +203,11 @@ main{max-width:1060px;margin:0 auto;padding:16px}
       <button class="btn" id="demoBtn" onclick="toggleDemo()">▶ Nghe mẫu</button>
       <button class="btn" id="restartBtn" onclick="restart()">↺ Làm lại</button>
       <select id="secSel" title="Chọn đoạn"></select>
-      <select id="speedSel" title="Tốc độ">
-        <option value="0.5">Tốc độ 50%</option>
-        <option value="0.75">Tốc độ 75%</option>
-        <option value="1">Tốc độ 100%</option>
-      </select>
+      <span class="spd" style="display:inline-flex;align-items:center;gap:4px">
+        <button class="btn" style="padding:6px 12px" title="Chậm hơn" onclick="speedStep(-1)">🐢 −</button>
+        <select id="speedSel" title="Tốc độ"></select>
+        <button class="btn" style="padding:6px 12px" title="Nhanh hơn" onclick="speedStep(1)">+ 🐇</button>
+      </span>
       <select id="handSel" title="Tay chơi">
         <option value="both">Hai tay</option>
         <option value="R">Chỉ tay phải (máy đánh tay trái)</option>
@@ -932,7 +932,7 @@ function openItem(id,stepKey){
     let o='<option value="-1">Cả bài</option>';for(let k=0;k<nSec;k++)o+=`<option value="${k}">Đoạn ${k+1} (ô ${k*4+1}–${Math.min(bars,k*4+4)})</option>`;
     $('#secSel').innerHTML=o;$('#secSel').value='-1';
   }
-  $('#speedSel').value=(song||!it.play)?'0.75':'1';
+  fillSpeed(it,(store('lp_speed')||{})[it.id]??((song||!it.play)?0.75:1));
   go('lesson');
   KBL=buildKb($('#kbL'),lo,hi);
   renderStaff();
@@ -1017,6 +1017,17 @@ function progKey(){return S.item.kind==='song'?S.item.id+':'+S.stepKey:S.item.id
 
 /* ================= CHẾ ĐỘ THEO NHỊP / NGHE MẪU ================= */
 const EARLY=250,LATE=450,DEADLINE=700;
+/* ===== TỐC ĐỘ BÀI: nhiều mức, hiện số nhịp/phút thật, nhớ riêng cho từng bài ===== */
+const SPEEDS=[0.3,0.4,0.5,0.6,0.7,0.75,0.8,0.9,1,1.1,1.25];
+function fillSpeed(it,v){const bpm=it.bpm||80,sel=$('#speedSel');
+  if(!SPEEDS.includes(+v))v=SPEEDS.reduce((a,b)=>Math.abs(b-v)<Math.abs(a-v)?b:a);
+  sel.innerHTML=SPEEDS.map(x=>`<option value="${x}">Tốc độ ${Math.round(x*100)}% · ${Math.round(bpm*x)} nhịp/phút</option>`).join('');sel.value=String(v);}
+function setSpeed(v){const it=S.item;if(!it)return;fillSpeed(it,v);
+  const m=store('lp_speed')||{};m[it.id]=parseFloat($('#speedSel').value);store('lp_speed',m);
+  if(S.tl&&S.tl.kind!=='demo'){const k=S.tl.kind;stopTimeline();restart();toast('Tốc độ '+Math.round(m[it.id]*100)+'% — bấm ▶ để chơi lại');}
+  else if(S.tl){stopTimeline();afterDemo();}}
+function speedStep(d){const i=SPEEDS.indexOf(parseFloat($('#speedSel').value));const j=Math.max(0,Math.min(SPEEDS.length-1,(i<0?8:i)+d));setSpeed(SPEEDS[j]);}
+$('#speedSel').onchange=e=>setSpeed(parseFloat(e.target.value));
 function togglePlay(){if(S.tl){stopTimeline();restart();return;}startTimeline(S.mode==='listen'?'listen':'play');}
 function toggleDemo(){if(S.tl){stopTimeline();afterDemo();return;}startTimeline('demo');}
 function startTimeline(kind){
@@ -1085,7 +1096,7 @@ function endTimeline(){
   const stars=pct>=90?3:pct>=70?2:pct>=40?1:0;
   if(stars)saveStars(progKey(),stars);
   $('#playBtn').textContent='▶ Bắt đầu';
-  showResult(stars,`Điểm: ${pct}%`,`Hoàn hảo ${st.perfect} · Tốt ${st.good} · Trượt ${st.miss}${st.wrong?' · Bấm nhầm '+st.wrong:''}.`+(stars<3?(parseFloat($('#speedSel').value)<1&&stars>=2?' Thử tăng tốc độ nhé!':' Chơi lại để đạt 3 sao.'):' Tuyệt vời!'));
+  showResult(stars,`Điểm: ${pct}%`,`Hoàn hảo ${st.perfect} · Tốt ${st.good} · Trượt ${st.miss}${st.wrong?' · Bấm nhầm '+st.wrong:''}.`+(stars<3?(stars>=2?(parseFloat($('#speedSel').value)<1?' Thử tăng tốc độ nhé!':' Chơi lại để đạt 3 sao.'):(parseFloat($('#speedSel').value)>SPEEDS[0]?' Bài hơi nhanh? Bấm 🐢 − để giảm tốc độ rồi chơi lại.':' Chơi lại để đạt 3 sao.')):' Tuyệt vời!'));
 }
 
 /* ================= CHÚC MỪNG: vỗ tay + nhạc + pháo giấy ================= */
