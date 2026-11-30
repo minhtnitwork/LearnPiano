@@ -695,7 +695,7 @@ function loop(){
     /* lần bấm mới = tiếng gõ rõ, hoặc (bấm nối tiếp) cao độ mới xuất hiện khi âm lượng đang tăng */
     /* bắt đầu phân tích một lần bấm: phải vượt rõ tiếng ồn nền.
        Tiếng gõ phím thật (âm lượng vọt lên) luôn bắt đầu lại từ đầu, kể cả khi đang phân tích dở. */
-    if(AU.rms>AU.gate*3){
+    if(AU.rms>AU.gate*EVK){
       if(AU.lastOnset===now&&(!EV.on||AU.rms>2.5*EV.r0))evStart(now);
       else if(!EV.on&&rose&&now-(AU.lastPress||-1e9)>=400)evStart(now);   /* họa âm cao hiện dần ~0,25s sau lúc bấm: không phải lần bấm mới */
     }
@@ -709,6 +709,7 @@ function loop(){
    App biết trước nốt bạn cần đánh và lúc nào, nên trong khung thời gian của từng nốt, mỗi khung hình
    app xem riêng nốt đó có vừa VANG LÊN không (năng lượng mới so với 0,15–0,45 s trước), sau khi
    che bớt các nốt mà chính app vừa phát ra. */
+let EVK=3;   /* lần bấm phải to hơn ngưỡng ồn 3 lần (thấp hơn thì tiếng ồn phòng bị tính là lần bấm) */
 const APPS=[],WH=[],WATCH_LAG=90,WATCH_SLOW=420;   /* nốt ngắn (bấm rồi nhấc ngay) có khi 0,3–0,4s sau mới hiện rõ trong phổ */let WTH=0.2,WCONF=1;
 function proj(d,m){let best=0;for(const T of tplsOf(m)){let c=0;for(let i=0;i<T.length;i++)c+=d[i]*T[i];if(c>best)best=c;}return best;}
 function appSound(ms,when,dur){APPS.push({ms:ms.slice(),t:performance.now()+Math.max(0,when)*1000,d:dur*1000});if(APPS.length>400)APPS.splice(0,100);}
@@ -718,9 +719,9 @@ function appMask(now,keep){const m=new Set();
   for(const k of keep)[0,12,19].forEach(h=>m.delete(k+h));return m;}
 function watchPlay(now){
   const T=S.tl;if(!T)return;
-  if(AU.rms>=AU.gate*2)AU.lastLoud=now;   /* bấm rồi nhấc tay ngay: tiếng tắt nhanh nhưng phổ còn giữ nốt ~0,4s — vẫn phải xét tiếp */
+  if(AU.rms>=AU.gate*1.2)AU.lastLoud=now;   /* nốt trầm/cao bấm nhanh chỉ nhỉnh hơn tiếng ồn một chút */   /* bấm rồi nhấc tay ngay: tiếng tắt nhanh nhưng phổ còn giữ nốt ~0,4s — vẫn phải xét tiếp */
+  const v=semiVec(AU.fdb);WH.push({t:now,v});while(WH.length&&WH[0].t<now-800)WH.shift();   /* ghi liên tục để luôn có "nền" trước lúc bấm */
   if(now-(AU.lastLoud||-1e9)>450)return;
-  const v=semiVec(AU.fdb);WH.push({t:now,v});while(WH.length&&WH[0].t<now-800)WH.shift();
   const pend=T.user.filter(o=>!o.res&&now>=o.tt-EARLY+WATCH_LAG&&now<=o.tt+LATE+WATCH_SLOW);if(!pend.length)return;
   const mask=appMask(now,pend.map(o=>o.e.m)),L=v.length;
   const D={};   /* bộ đệm: phân tích theo mốc nền */
@@ -742,6 +743,7 @@ function watchPlay(now){
       const fam=s=>at(r.d,s)+0.6*at(r.d,s+12)+0.4*at(r.d,s+19),famB=s=>at(r.base,s)+0.6*at(r.base,s+12)+0.4*at(r.base,s+19);
       let tot=0;for(const x of r.d)tot+=x;
       ok=tot>0&&fam(m)>0.8*famB(m)&&fam(m)/tot>0.25&&fam(m)>=Math.max(fam(m-12),fam(m+12),fam(m-1),fam(m+1),fam(m-2),fam(m+2));}
+    if(window.__wlog)window.__wlog(o,r,m,ok,now);
     let dt=now-WATCH_LAG-o.tt;
     if(ok){/* lần ngược lịch sử: lúc nốt BẮT ĐẦU vang (năng lượng ở nốt đó lên được 1/4 mức hiện tại) mới là lúc bấm */
       const i0=m-TPL_LO,useT=TPL[m]!=null;
@@ -771,7 +773,7 @@ function evFrame(now){
 function pkIn(a,f){const bz=AU.binHz,lo=Math.floor(f*0.985/bz),hi=Math.ceil(f*1.015/bz);let mx=-160;for(let i=lo;i<=hi&&i<a.length;i++)if(a[i]>mx)mx=a[i];return Math.pow(10,mx/20);}
 function fresh(m){if(!EV.pre)return true;const f=fq(m);const now=pkIn(AU.fdb,f)+pkIn(AU.fdb,2*f)+pkIn(AU.fdb,3*f),before=pkIn(EV.pre,f)+pkIn(EV.pre,2*f)+pkIn(EV.pre,3*f);return now>1.45*before;}
 function onPress(t0){
-  if(AU.rms<AU.gate*2)return;   /* quá nhỏ: chỉ là đuôi tắt dần / tiếng ồn, không phải lần bấm mới */
+  if(AU.rms<AU.gate*Math.min(2,EVK))return;   /* quá nhỏ: chỉ là đuôi tắt dần / tiếng ồn, không phải lần bấm mới */
   /* "yếu" = nhỏ hơn hẳn các lần bấm gần đây → có thể chỉ là tiếng ồn: được phép nhận nốt đúng, nhưng không báo nhầm */
   const prevMax=AU.evMax||0;AU.evMax=Math.max(prevMax*0.7,AU.rms);EV.weak=AU.rms<0.2*prevMax;
   {const d=dominant(36,96);if(d>=0&&fresh(d))AU.lastPress=t0;}   /* lần bấm nghe ra nốt mới: 0,4s sau đó bỏ qua họa âm hiện dần (cửa sổ phân tích đang đầy) */
@@ -1075,7 +1077,7 @@ function finishWait(){
 function progKey(){return S.item.kind==='song'?S.item.id+':'+S.stepKey:S.item.id;}
 
 /* ================= CHẾ ĐỘ THEO NHỊP / NGHE MẪU ================= */
-const EARLY=300,LATE=150,DEADLINE=380;   /* bấm sớm tới 0,3s vẫn tính; trễ quá 0,15s là nốt đã qua, không tính */
+const EARLY=300,LATE=150,DEADLINE=600;   /* chốt "trượt" sau 0,6s: nốt bấm nhanh có khi 0,4s sau mới nghe rõ (lúc chấm vẫn tính theo lúc bấm thật) */   /* bấm sớm tới 0,3s vẫn tính; trễ quá 0,15s là nốt đã qua, không tính */
 /* ===== TỐC ĐỘ BÀI: nhiều mức, hiện số nhịp/phút thật, nhớ riêng cho từng bài ===== */
 const SPEEDS=[0.3,0.4,0.5,0.6,0.7,0.75,0.8,0.9,1,1.1,1.25];
 function fillSpeed(it,v){const bpm=it.bpm||80,sel=$('#speedSel');
