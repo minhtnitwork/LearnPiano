@@ -243,6 +243,7 @@ main{max-width:1060px;margin:0 auto;padding:16px}
       <div class="ctrls" style="justify-content:center;margin-top:12px">
         <button class="btn primary" id="trStart" onclick="startTrain('full')">▶ Bắt đầu (42 phím, ~2 phút)</button>
         <button class="btn" id="trQuick" onclick="startTrain('quick')">Nhanh: chỉ phím trắng (22 phím)</button>
+        <button class="btn" id="trFast" onclick="startTrain('fast')">⚡ Dạy kiểu bấm nhanh (42 phím)</button>
         <button class="btn" id="trRedo" onclick="trainRedo()" hidden>↺ Làm lại phím trước</button>
         <button class="btn" id="trSkip" onclick="trainSkip()" hidden>Bỏ qua phím này</button>
         <button class="btn" id="trStop" onclick="finishTrain(true)" hidden>■ Dừng</button>
@@ -708,17 +709,19 @@ function loop(){
    App biết trước nốt bạn cần đánh và lúc nào, nên trong khung thời gian của từng nốt, mỗi khung hình
    app xem riêng nốt đó có vừa VANG LÊN không (năng lượng mới so với 0,15–0,45 s trước), sau khi
    che bớt các nốt mà chính app vừa phát ra. */
-const APPS=[],WH=[],WATCH_LAG=90;let WTH=0.2,WCONF=1;
-function proj(d,m){const T=TPL[m];if(!T)return 0;let c=0;for(let i=0;i<T.length;i++)c+=d[i]*T[i];return c;}
+const APPS=[],WH=[],WATCH_LAG=90,WATCH_SLOW=420;   /* nốt ngắn (bấm rồi nhấc ngay) có khi 0,3–0,4s sau mới hiện rõ trong phổ */let WTH=0.2,WCONF=1;
+function proj(d,m){let best=0;for(const T of tplsOf(m)){let c=0;for(let i=0;i<T.length;i++)c+=d[i]*T[i];if(c>best)best=c;}return best;}
 function appSound(ms,when,dur){APPS.push({ms:ms.slice(),t:performance.now()+Math.max(0,when)*1000,d:dur*1000});if(APPS.length>400)APPS.splice(0,100);}
 function semiVec(a){const v=new Float32Array(TPL_HI-TPL_LO+1);for(let s=TPL_LO;s<=TPL_HI;s++)v[s-TPL_LO]=pkIn(a,fq(s));return v;}
 function appMask(now,keep){const m=new Set();
   for(const a of APPS){if(a.t>now+30||a.t<now-500)continue;for(const n of a.ms)for(const h of [0,12,19,24,28,31])m.add(n+h);}
   for(const k of keep)[0,12,19].forEach(h=>m.delete(k+h));return m;}
 function watchPlay(now){
-  const T=S.tl;if(!T||AU.rms<AU.gate)return;
+  const T=S.tl;if(!T)return;
+  if(AU.rms>=AU.gate*2)AU.lastLoud=now;   /* bấm rồi nhấc tay ngay: tiếng tắt nhanh nhưng phổ còn giữ nốt ~0,4s — vẫn phải xét tiếp */
+  if(now-(AU.lastLoud||-1e9)>450)return;
   const v=semiVec(AU.fdb);WH.push({t:now,v});while(WH.length&&WH[0].t<now-800)WH.shift();
-  const pend=T.user.filter(o=>!o.res&&now>=o.tt-EARLY+WATCH_LAG&&now<=o.tt+LATE+WATCH_LAG+60);if(!pend.length)return;
+  const pend=T.user.filter(o=>!o.res&&now>=o.tt-EARLY+WATCH_LAG&&now<=o.tt+LATE+WATCH_SLOW);if(!pend.length)return;
   const mask=appMask(now,pend.map(o=>o.e.m)),L=v.length;
   const D={};   /* bộ đệm: phân tích theo mốc nền */
   for(const o of pend){const m=o.e.m;
@@ -739,7 +742,12 @@ function watchPlay(now){
       const fam=s=>at(r.d,s)+0.6*at(r.d,s+12)+0.4*at(r.d,s+19),famB=s=>at(r.base,s)+0.6*at(r.base,s+12)+0.4*at(r.base,s+19);
       let tot=0;for(const x of r.d)tot+=x;
       ok=tot>0&&fam(m)>0.8*famB(m)&&fam(m)/tot>0.25&&fam(m)>=Math.max(fam(m-12),fam(m+12),fam(m-1),fam(m+1),fam(m-2),fam(m+2));}
-    const dt=now-WATCH_LAG-o.tt;if(dt<-EARLY||dt>LATE)ok=false;
+    let dt=now-WATCH_LAG-o.tt;
+    if(ok){/* lần ngược lịch sử: lúc nốt BẮT ĐẦU vang (năng lượng ở nốt đó lên được 1/4 mức hiện tại) mới là lúc bấm */
+      const i0=m-TPL_LO,useT=TPL[m]!=null;
+      const sc=a=>{const d=new Array(L);for(let i=0;i<L;i++)d[i]=Math.max(0,a[i]-r.base[i]);for(const s of mask){const i=s-TPL_LO;if(i>=0&&i<L)d[i]=0;}return useT?proj(d,m):d[i0]+0.6*(d[i0+12]||0);};
+      const cur=sc(v);let h=null;for(let j=WH.length-1;j>=0&&WH[j].t>=now-WATCH_SLOW-200;j--){if(sc(WH[j].v)<0.25*cur)break;h=WH[j];}if(h)dt=h.t-40-o.tt;}
+    if(dt<-EARLY||dt>LATE)ok=false;
     if(ok){T.lastUsed[m]=now;judge(o,Math.abs(dt)<=150?'perfect':'good',dt);}
   }
 }
@@ -1253,6 +1261,8 @@ function showHands(evs){const el=$('#hands');if(!el)return;const L=new Set(),Rr=
    tại tần số của từng nửa cung từ Đô2 đến Đô8. Khi học, app so lần bấm với các mẫu này. */
 const TPL_LO=36,TPL_HI=108;
 let TPL=store('lp_tpl')||{};
+let TPLS=store('lp_tpl_s')||{};   /* mẫu kiểu bấm nhanh (nhấc tay ngay) */
+function tplsOf(m){const a=[];if(TPL[m])a.push(TPL[m]);if(TPLS[m])a.push(TPLS[m]);return a;}
 function featVec(avg,pre){const v=new Array(TPL_HI-TPL_LO+1);for(let s=TPL_LO;s<=TPL_HI;s++){const f=fq(s),a=pkIn(avg,f),b=pre?pkIn(pre,f):0;v[s-TPL_LO]=Math.max(0,a-b);}return v;}
 function vnorm(v){let s=0;for(const x of v)s+=x*x;return Math.sqrt(s);}
 /* Tách lần bấm thành các phím (1 phím hoặc hợp âm) bằng cách lần lượt trừ đi mẫu khớp nhất */
@@ -1260,14 +1270,14 @@ function tplDetect(v){
   const keys=Object.keys(TPL).map(Number);if(keys.length<8)return null;
   const nv=vnorm(v);if(nv<=0)return [];const r=v.slice(),out=[];
   for(let it=0;it<4;it++){
-    let best=-1,bc=0;for(const k of keys){const T=TPL[k];let c=0;for(let i=0;i<T.length;i++)c+=r[i]*T[i];if(c>bc){bc=c;best=k;}}
+    let best=-1,bc=0,bT=null;for(const k of keys)for(const T of tplsOf(k)){let c=0;for(let i=0;i<T.length;i++)c+=r[i]*T[i];if(c>bc){bc=c;best=k;bT=T;}}
     if(best<0||bc<(it===0?TPLTH.first:TPLTH.next)*nv)break;
-    out.push(best);const T=TPL[best];for(let i=0;i<r.length;i++)r[i]=Math.max(0,r[i]-bc*T[i]);
+    out.push(best);const T=bT;for(let i=0;i<r.length;i++)r[i]=Math.max(0,r[i]-bc*T[i]);
   }
   return out;
 }
 const TPLTH={first:0.5,next:0.35};
-function clearTpl(){TPL={};store('lp_tpl',{});toast('Đã xoá mẫu. App quay về cách nghe chung.');trainScreen();}
+function clearTpl(){TPL={};TPLS={};store('lp_tpl',{});store('lp_tpl_s',{});toast('Đã xoá mẫu. App quay về cách nghe chung.');trainScreen();}
 
 /* ----- màn dạy app ----- */
 let KBT={};
@@ -1278,19 +1288,20 @@ function keyLabel(m){const o=Math.floor(m/12)-1;
   return {t:`Phím đen ngay bên phải phím trắng thứ ${whiteNo(m-1)}`,s:`${viName(m)} (${LET[m%12]}${o})`};}
 function trainScreen(){
   if(!KBT[60])KBT=buildKb($('#kbT'),43,84);
-  const n=Object.keys(TPL).length;
+  const n=Object.keys(TPL).length,ns=Object.keys(TPLS).length;
   $('#trDone').hidden=!(n&&!TR.on&&TR.list.length&&TR.i>=TR.list.length);
-  if(!TR.on){$('#trTitle').textContent=n?`Đã học ${n} phím`:'Sẵn sàng?';$('#trSub').textContent=n?'Có thể dạy lại bất cứ lúc nào (ví dụ khi đổi chỗ đặt điện thoại).':'';
-    ['trStart','trQuick'].forEach(id=>$('#'+id).hidden=false);['trRedo','trSkip','trStop'].forEach(id=>$('#'+id).hidden=true);}
+  if(!TR.on){$('#trTitle').textContent=n?`Đã học ${n} phím`:'Sẵn sàng?';$('#trSub').textContent=n?`Kiểu bấm giữ: ${n} phím · kiểu bấm nhanh: ${ns} phím.`+(ns?'':' Nên dạy thêm kiểu bấm nhanh để app nhận cả khi bạn bấm rồi nhấc tay ngay.'):'';
+    ['trStart','trQuick','trFast'].forEach(id=>$('#'+id).hidden=false);['trRedo','trSkip','trStop'].forEach(id=>$('#'+id).hidden=true);}
   markLearned();
 }
 function markLearned(){Object.values(KBT).forEach(k=>{k.classList.remove('exp','R','L');k.querySelector('.fg').textContent='';});
-  Object.keys(TPL).forEach(m=>{const k=KBT[m];if(k){k.querySelector('.fg').textContent='✓';k.querySelector('.fg').style.visibility='visible';k.querySelector('.fg').style.background='#2f9e44';}});}
+  Object.keys(TR.on&&TR.style==='fast'?TPLS:TPL).forEach(m=>{const k=KBT[m];if(k){k.querySelector('.fg').textContent='✓';k.querySelector('.fg').style.visibility='visible';k.querySelector('.fg').style.background='#2f9e44';}});}
 async function startTrain(kind){
   if(!AU.on){await micOn();if(!AU.on)return;}
-  const L=[];for(let m=43;m<=84;m++)if(kind==='full'||!isBlack(m))L.push(m);
-  TR.list=L;TR.i=0;TR.log=[];TR.on=true;TR.blob=null;TR.chunks=[];
-  ['trStart','trQuick'].forEach(id=>$('#'+id).hidden=true);['trRedo','trSkip','trStop'].forEach(id=>$('#'+id).hidden=false);$('#trDone').hidden=true;
+  const L=[];for(let m=43;m<=84;m++)if(kind!=='quick'||!isBlack(m))L.push(m);
+  TR.style=kind==='fast'?'fast':'hold';TR.list=L;
+  $('#trTip').innerHTML=TR.style==='fast'?'Kiểu <b>bấm nhanh</b>: mỗi phím sáng lên, bạn <b>gõ 1 lần rồi nhấc tay ngay</b> — đúng như khi chơi nhanh. App học thêm tiếng nốt ngắn để không bỏ sót khi bạn không giữ phím.':'App sẽ lần lượt sáng từng phím. Mỗi phím: <b>bấm 1 lần, giữ khoảng 1 giây rồi thả</b>, chờ phím tiếp theo sáng lên. Bấm vừa phải như khi tập. Để điện thoại đúng chỗ bạn hay đặt khi học, phòng yên tĩnh. Làm 1 lần là app nhớ (lưu trên máy này).';TR.i=0;TR.log=[];TR.on=true;TR.blob=null;TR.chunks=[];
+  ['trStart','trQuick','trFast'].forEach(id=>$('#'+id).hidden=true);['trRedo','trSkip','trStop'].forEach(id=>$('#'+id).hidden=false);$('#trDone').hidden=true;
   try{if(window.MediaRecorder&&AU.stream){TR.mime=['audio/mp4','audio/webm','audio/ogg'].find(t=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||'';
     TR.rec=new MediaRecorder(AU.stream,TR.mime?{mimeType:TR.mime}:undefined);TR.rec.ondataavailable=e=>{if(e.data&&e.data.size)TR.chunks.push(e.data);};
     TR.rec.onstop=()=>{TR.blob=new Blob(TR.chunks,{type:TR.rec.mimeType||TR.mime||'audio/mp4'});};TR.rec.start(1000);}}catch(e){TR.rec=null;}
@@ -1301,7 +1312,7 @@ async function startTrain(kind){
 function showTrainStep(){
   if(TR.i>=TR.list.length){finishTrain(false);return;}
   const m=TR.list[TR.i],L=keyLabel(m);
-  $('#trTitle').textContent=L.t;$('#trSub').textContent=L.s+' · bấm 1 lần, giữ 1 giây rồi thả';
+  $('#trTitle').textContent=L.t;$('#trSub').textContent=L.s+(TR.style==='fast'?' · bấm 1 lần thật nhanh rồi NHẤC TAY NGAY (như gõ)':' · bấm 1 lần, giữ 1 giây rồi thả');
   $('#trProg').style.width=(TR.i/TR.list.length*100)+'%';$('#trCount').textContent=(TR.i+1)+' / '+TR.list.length;
   markLearned();const k=KBT[m];if(k){k.classList.add('exp','R');const fg=k.querySelector('.fg');fg.textContent='👇';fg.style.background='';}
 }
@@ -1315,20 +1326,20 @@ function trainPress(t0){
   /* chỉ bắt lỗi bấm nhầm hẳn sang phím khác; nhầm quãng tám thì bỏ qua vì loa nhỏ làm âm gốc yếu */
   const octOk=[m,m-12,m+12,m-19,m-24].includes(bm);
   if(share<0.25||(!octOk&&share<0.6*best)){if(!EV.weak)$('#trStatus').innerHTML=`<span style="color:var(--bad)">✗ Hình như bạn bấm phím khác (nghe giống ${viName(bm)}). Bấm lại đúng phím đang sáng nhé.</span>`;return;}
-  const n=vnorm(v);TPL[m]=v.map(x=>+(x/n).toFixed(4));store('lp_tpl',TPL);
-  TR.log.push({note:m,name:LET[m%12]+(Math.floor(m/12)-1),white_key:isBlack(m)?null:whiteNo(m),t_ms:Math.round(t0-TR.t0)});
+  const n=vnorm(v),dst=TR.style==='fast'?TPLS:TPL;dst[m]=v.map(x=>+(x/n).toFixed(4));store(TR.style==='fast'?'lp_tpl_s':'lp_tpl',dst);
+  TR.log.push({style:TR.style,note:m,name:LET[m%12]+(Math.floor(m/12)-1),white_key:isBlack(m)?null:whiteNo(m),t_ms:Math.round(t0-TR.t0)});
   $('#trStatus').innerHTML=`<span style="color:var(--ok)">✓ Đã ghi ${viName(m)}</span>`;
   TR.i++;AU.ignoreUntil=performance.now()+900;   /* bỏ qua phần ngân/nhả phím */
   setTimeout(showTrainStep,450);
 }
 function trainSkip(){if(!TR.on)return;TR.i++;$('#trStatus').textContent='Đã bỏ qua.';showTrainStep();}
-function trainRedo(){if(!TR.on||TR.i===0)return;TR.i--;const m=TR.list[TR.i];delete TPL[m];store('lp_tpl',TPL);TR.log=TR.log.filter(x=>x.note!==m);$('#trStatus').textContent='Bấm lại phím này.';showTrainStep();}
+function trainRedo(){if(!TR.on||TR.i===0)return;TR.i--;const m=TR.list[TR.i],dst=TR.style==='fast'?TPLS:TPL;delete dst[m];store(TR.style==='fast'?'lp_tpl_s':'lp_tpl',dst);TR.log=TR.log.filter(x=>x.note!==m);$('#trStatus').textContent='Bấm lại phím này.';showTrainStep();}
 function stopTrain(){if(TR.on)finishTrain(true);}
 function finishTrain(stopped){
   TR.on=false;try{if(TR.rec&&TR.rec.state!=='inactive')TR.rec.stop();}catch(e){}
   $('#trProg').style.width='100%';$('#trCount').textContent='';
-  ['trStart','trQuick'].forEach(id=>$('#'+id).hidden=false);['trRedo','trSkip','trStop'].forEach(id=>$('#'+id).hidden=true);
-  const n=Object.keys(TPL).length;$('#trTitle').textContent=`Đã học ${n} phím`;$('#trSub').textContent=stopped?'Đã dừng giữa chừng — các phím đã ghi vẫn được dùng.':'';$('#trStatus').textContent='';
+  ['trStart','trQuick','trFast'].forEach(id=>$('#'+id).hidden=false);['trRedo','trSkip','trStop'].forEach(id=>$('#'+id).hidden=true);
+  const n=Object.keys(TPL).length,ns=Object.keys(TPLS).length;$('#trTitle').textContent=TR.style==='fast'?`Đã học ${ns} phím kiểu bấm nhanh`:`Đã học ${n} phím`;$('#trSub').textContent=stopped?'Đã dừng giữa chừng — các phím đã ghi vẫn được dùng.':'';$('#trStatus').textContent='';
   $('#trDone').hidden=!n;markLearned();if(n&&!stopped)celebrate(3);
 }
 async function shareTrain(){
