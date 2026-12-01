@@ -1,0 +1,16 @@
+const {chromium}=require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright');
+(async()=>{const b=await chromium.launch({args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required']});
+const ctx=await b.newContext({permissions:['microphone']});const p=await ctx.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('http://localhost:8860/index.html');await p.evaluate(()=>localStorage.clear());await p.reload();
+const st=()=>p.evaluate(()=>`${S.tl?S.tl.kind:'—'} | nút="${$('#playBtn').textContent}" | ${$('#lStatus').textContent.slice(0,60)}`);
+await p.evaluate(()=>openItem('l1'));console.log('vừa vào bài l1:',await st());
+await p.waitForTimeout(2600);console.log('sau 2,6s:',await st(),'mic',await p.evaluate(()=>AU.on));
+await p.evaluate(()=>togglePlay());await p.waitForTimeout(1500);console.log('bấm Dừng, chờ 1,5s:',await st());
+await p.evaluate(()=>togglePlay());await p.waitForTimeout(200);console.log('bấm Chơi lại:',await st());
+await p.evaluate(()=>{openItem('s_twinkle');});await p.waitForTimeout(1200);console.log('vào Twinkle (bước đầu):',await st(),S=await p.evaluate(()=>S.stepKey));
+await p.evaluate(()=>selectStep('rh'));await p.waitForTimeout(1200);console.log('chọn bước Tay phải:',await st());
+await p.evaluate(()=>speedStep(-1));await p.waitForTimeout(1200);console.log('đổi tốc độ khi đang chạy:',await st());
+await p.evaluate(()=>{$('#practSel').value='wait';$('#practSel').dispatchEvent(new Event('change'));});await p.waitForTimeout(1200);console.log('chuyển "chờ từng nốt":',await st());
+await p.evaluate(()=>{$('#practSel').value='play';$('#practSel').dispatchEvent(new Event('change'));});await p.waitForTimeout(1200);console.log('chuyển lại theo nhịp:',await st());
+await p.evaluate(()=>go('home'));await p.waitForTimeout(1500);console.log('về trang chủ:',await st());
+console.log('errors',errs);await b.close();process.exit(0);})();
